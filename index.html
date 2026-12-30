@@ -1055,7 +1055,7 @@ function renderBoard() {
 /* arrows and square marks (right-click), local to this device */
 let marks = [];      // {from, to, color}; from === to means a ringed square
 let rdrag = null;    // right-button drag in progress
-const MARK_COLORS = { def: '#ff8a3d', shift: '#e5484d', ctrl: '#2fb67c', alt: '#3e8bff' };
+const MARK_COLORS = { def: '#ffb300', shift: '#ff1f3d', ctrl: '#00c853', alt: '#2979ff' };
 function markColor(e) { return e.shiftKey ? MARK_COLORS.shift : e.ctrlKey || e.metaKey ? MARK_COLORS.ctrl : e.altKey ? MARK_COLORS.alt : MARK_COLORS.def; }
 function toggleMark(from, to, color) {
   const i = marks.findIndex(m => m.from === from && m.to === to);
@@ -1065,8 +1065,8 @@ function toggleMark(from, to, color) {
 function clearMarks() { if (marks.length) { marks = []; renderMarks(); } }
 function markSVG(m, ghost) {
   const c = s => { const [x, y] = sqXY(s); return [x + .5, y + .5]; };
-  const [x1, y1] = c(m.from), [x2, y2] = c(m.to), op = ghost ? .55 : .82;
-  if (m.from === m.to) return `<circle cx="${x1}" cy="${y1}" r=".45" fill="none" stroke="${m.color}" stroke-width=".07" opacity="${op}"/>`;
+  const [x1, y1] = c(m.from), [x2, y2] = c(m.to), op = ghost ? .6 : .95;
+  if (m.from === m.to) return `<g opacity="${op}"><circle cx="${x1}" cy="${y1}" r=".44" fill="none" stroke="#0b0b12" stroke-width=".14" opacity=".55"/><circle cx="${x1}" cy="${y1}" r=".44" fill="none" stroke="${m.color}" stroke-width=".09"/></g>`;
   const df = Math.abs((m.to & 7) - (m.from & 7)), dr = Math.abs((m.to >> 3) - (m.from >> 3));
   const pts = [[x1, y1]];
   if ((df === 1 && dr === 2) || (df === 2 && dr === 1)) {
@@ -1081,7 +1081,8 @@ function markSVG(m, ghost) {
   const tip = [x2 - ux * .12, y2 - uy * .12], base = [tip[0] - ux * .38, tip[1] - uy * .38];
   pts[pts.length - 1] = base;
   const head = `${tip[0]},${tip[1]} ${base[0] - uy * .24},${base[1] + ux * .24} ${base[0] + uy * .24},${base[1] - ux * .24}`;
-  return `<g opacity="${op}"><polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${m.color}" stroke-width=".16" stroke-linejoin="round"/><polygon points="${head}" fill="${m.color}"/></g>`;
+  const line = pts.map(p => p.join(',')).join(' ');
+  return `<g opacity="${op}"><polyline points="${line}" fill="none" stroke="#0b0b12" stroke-width=".26" stroke-linejoin="round" opacity=".55"/><polygon points="${head}" fill="#0b0b12" stroke="#0b0b12" stroke-width=".1" stroke-linejoin="round" opacity=".55"/><polyline points="${line}" fill="none" stroke="${m.color}" stroke-width=".17" stroke-linejoin="round"/><polygon points="${head}" fill="${m.color}"/></g>`;
 }
 function renderMarks() {
   let svg = $('marks');
