@@ -135,6 +135,7 @@ main{max-width:1240px;margin:0 auto;padding:0 16px 32px}
 }
 @media (max-width:420px){:root{--bs:calc(100vw - 16px)}.chips{grid-template-columns:repeat(4,minmax(0,1fr))}.chips button small{font-size:10.5px}}
 @media (prefers-reduced-motion:reduce){.pc.anim{transition:none}}
+.marks{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:15}
 
 </style>
 </head>
@@ -196,7 +197,7 @@ main{max-width:1240px;margin:0 auto;padding:0 16px 32px}
         <div class="log" id="chatLog"></div>
         <form id="chatForm"><input type="text" id="chatInput" maxlength="300" placeholder="Message" autocomplete="off"><button type="submit">Send</button></form>
       </div>
-      <div class="note" style="text-align:center">Tip: move a piece while it is their turn to premove. Right-click or tap your piece again to cancel.</div>
+      <div class="note" style="text-align:center">Tip: move a piece on their turn to premove. Right-click and drag to draw an arrow, right-click a square to ring it (hold Shift, Ctrl or Alt for other colors). Left-click clears them.</div>
     </aside>
   </section>
 </main>
@@ -730,7 +731,7 @@ function rebuild() {
   if (S.moves.length !== lastLen || S.round !== lastRound) {
     const grew = S.round === lastRound && S.moves.length === lastLen + 1;
     turnStart = performance.now();
-    if (S.round !== lastRound) { premove = null; selected = -1; lowWarned = {}; if (lastRound !== -1) beep('start'); }
+    if (S.round !== lastRound) { premove = null; selected = -1; lowWarned = {}; marks = []; if (lastRound !== -1) beep('start'); }
     lastLen = S.moves.length; lastRound = S.round;
     viewPly = null;
     return grew;
@@ -1048,6 +1049,50 @@ function renderBoard() {
     }
   }
   void ori;
+  renderMarks();
+}
+
+/* arrows and square marks (right-click), local to this device */
+let marks = [];      // {from, to, color}; from === to means a ringed square
+let rdrag = null;    // right-button drag in progress
+const MARK_COLORS = { def: '#ff8a3d', shift: '#e5484d', ctrl: '#2fb67c', alt: '#3e8bff' };
+function markColor(e) { return e.shiftKey ? MARK_COLORS.shift : e.ctrlKey || e.metaKey ? MARK_COLORS.ctrl : e.altKey ? MARK_COLORS.alt : MARK_COLORS.def; }
+function toggleMark(from, to, color) {
+  const i = marks.findIndex(m => m.from === from && m.to === to);
+  if (i >= 0) { const same = marks[i].color === color; marks.splice(i, 1); if (same) return; }
+  marks.push({ from, to, color });
+}
+function clearMarks() { if (marks.length) { marks = []; renderMarks(); } }
+function markSVG(m, ghost) {
+  const c = s => { const [x, y] = sqXY(s); return [x + .5, y + .5]; };
+  const [x1, y1] = c(m.from), [x2, y2] = c(m.to), op = ghost ? .55 : .82;
+  if (m.from === m.to) return `<circle cx="${x1}" cy="${y1}" r=".45" fill="none" stroke="${m.color}" stroke-width=".07" opacity="${op}"/>`;
+  const df = Math.abs((m.to & 7) - (m.from & 7)), dr = Math.abs((m.to >> 3) - (m.from >> 3));
+  const pts = [[x1, y1]];
+  if ((df === 1 && dr === 2) || (df === 2 && dr === 1)) {
+    // knight-shaped arrow: go the long way first, then turn
+    if (Math.abs(y2 - y1) > Math.abs(x2 - x1)) pts.push([x1, y2]); else pts.push([x2, y1]);
+  }
+  pts.push([x2, y2]);
+  // pull the start off the piece's center and stop short so the head lands in the square
+  const [ax, ay] = pts[1], [bx, by] = pts[pts.length - 2];
+  const l0 = Math.hypot(ax - x1, ay - y1) || 1; pts[0] = [x1 + (ax - x1) / l0 * .28, y1 + (ay - y1) / l0 * .28];
+  const l1 = Math.hypot(x2 - bx, y2 - by) || 1; const ux = (x2 - bx) / l1, uy = (y2 - by) / l1;
+  const tip = [x2 - ux * .12, y2 - uy * .12], base = [tip[0] - ux * .38, tip[1] - uy * .38];
+  pts[pts.length - 1] = base;
+  const head = `${tip[0]},${tip[1]} ${base[0] - uy * .24},${base[1] + ux * .24} ${base[0] + uy * .24},${base[1] - ux * .24}`;
+  return `<g opacity="${op}"><polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="${m.color}" stroke-width=".16" stroke-linejoin="round"/><polygon points="${head}" fill="${m.color}"/></g>`;
+}
+function renderMarks() {
+  let svg = $('marks');
+  if (!svg) {
+    svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svg.id = 'marks'; svg.setAttribute('viewBox', '0 0 8 8'); svg.setAttribute('class', 'marks');
+  }
+  if (svg.parentNode !== $('board')) $('board').appendChild(svg);
+  let h = marks.map(m => markSVG(m)).join('');
+  if (rdrag && rdrag.to >= 0) h += markSVG({ from: rdrag.from, to: rdrag.to, color: rdrag.color }, true);
+  svg.innerHTML = h;
 }
 
 /* drag & click input */
@@ -1059,7 +1104,17 @@ function boardSq(e) {
   return xyToSq(x, y);
 }
 function onDown(e) {
-  if (!S || !game || e.button > 0) return;
+  if (!S || !game) return;
+  if (e.button === 2) {
+    const s0 = boardSq(e); if (s0 < 0) return;
+    if (premove) { premove = null; selected = -1; render(); }
+    rdrag = { from: s0, to: s0, color: markColor(e) };
+    try { $('board').setPointerCapture(e.pointerId); } catch (er) {}
+    renderMarks();
+    return;
+  }
+  if (e.button > 0) return;
+  clearMarks();
   if ($('board').querySelector('.promo')) return;
   const s = boardSq(e); if (s < 0) return;
   const canAct = canMoveNow() || canPremove();
@@ -1089,8 +1144,18 @@ function moveGhost(e) {
   drag.ghost.style.left = (e.clientX - r.left - sz / 2) + 'px'; drag.ghost.style.top = (e.clientY - r.top - sz / 2) + 'px';
   if (Math.abs(e.clientX - drag.x0) + Math.abs(e.clientY - drag.y0) > 6 && !drag.moved) { drag.moved = true; const pc = $('board').querySelector(`.pc[data-sq="${drag.from}"]:not(.ghost)`); if (pc) pc.classList.add('dragging'); }
 }
-function onMove(e) { if (drag) { e.preventDefault(); moveGhost(e); } }
+function onMove(e) {
+  if (rdrag) { const s1 = boardSq(e); if (s1 >= 0 && s1 !== rdrag.to) { rdrag.to = s1; renderMarks(); } return; }
+  if (drag) { e.preventDefault(); moveGhost(e); }
+}
 function onUp(e) {
+  if (rdrag) {
+    const r = rdrag; rdrag = null;
+    const s1 = boardSq(e);
+    if (s1 >= 0) toggleMark(r.from, s1, r.color);
+    renderMarks();
+    return;
+  }
   if (!drag) return;
   const d = drag; drag = null; d.ghost.remove();
   const s = boardSq(e);
@@ -1102,7 +1167,7 @@ function onUp(e) {
   render();
   if (!d.moved) return;
 }
-function onContext(e) { e.preventDefault(); if (premove) { premove = null; selected = -1; render(); } }
+function onContext(e) { e.preventDefault(); }
 
 /* ---------- UI rendering ---------- */
 function fmt(ms) {
@@ -1382,7 +1447,7 @@ const bd = $('board');
 bd.addEventListener('pointerdown', onDown);
 bd.addEventListener('pointermove', onMove);
 bd.addEventListener('pointerup', onUp);
-bd.addEventListener('pointercancel', e => { if (drag) { drag.ghost.remove(); drag = null; render(); } });
+bd.addEventListener('pointercancel', e => { rdrag = null; if (drag) { drag.ghost.remove(); drag = null; render(); } });
 bd.addEventListener('contextmenu', onContext);
 $('createBtn').onclick = createGame;
 $('localBtn').onclick = startLocal;
@@ -1416,7 +1481,7 @@ addEventListener('keydown', e => {
   const n = game.history.length, cur = viewPly === null ? n : viewPly;
   if (e.key === 'ArrowLeft') { viewPly = Math.max(0, cur - 1); render(); }
   else if (e.key === 'ArrowRight') { const v = cur + 1; viewPly = v >= n ? null : v; render(); }
-  else if (e.key === 'Escape') { premove = null; selected = -1; render(); }
+  else if (e.key === 'Escape') { premove = null; selected = -1; marks = []; render(); }
   else if (e.key === 'f') { flipped = !flipped; render(); }
 });
 addEventListener('hashchange', () => { const h = location.hash.slice(1); if (h && (!S || S.code !== h)) joinGame(h); });
@@ -1427,7 +1492,7 @@ if (hot) try { hot.snapshot(() => ({ code: S && S.code, role })); } catch (e) {}
 renderLobby(); drawDemo();
 const startHash = location.hash.slice(1);
 if (/^[a-z0-9]{4,12}$/i.test(startHash)) joinGame(startHash); else showView('lobby');
-window.__lumen = { get S() { return S; }, get game() { return game; }, get role() { return role; }, get premove() { return premove; }, act, tryUserMove, joinGame, createGame, startLocal, resolveMove, cid };
+window.__lumen = { get marks() { return marks; }, get S() { return S; }, get game() { return game; }, get role() { return role; }, get premove() { return premove; }, act, tryUserMove, joinGame, createGame, startLocal, resolveMove, cid };
 }
 
 </script>
